@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Origen Barre</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<style>
+body{font-family:Arial;padding:20px}
+.hidden{display:none}
+button{padding:8px;margin:5px;border:none;border-radius:6px;background:#c7b4a3;cursor:pointer}
+button:disabled{opacity:.4}
+.secondary{background:white;border:1px solid #c7b4a3;width:100%}
+.class{background:#f3c6d3;padding:10px;border-radius:8px;margin:10px 0}
+.seats{display:flex;flex-wrap:wrap;gap:4px}
+.seats button{width:40px}
+.day{padding:10px;background:#eee;text-align:center;border-radius:6px;cursor:pointer}
+.day.disabled{opacity:.3;pointer-events:none}
+#daysGrid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+input{padding:6px;margin:4px;width:90%}
+.cancel{background:#ff6b6b;color:white}
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+
+<body>
+
+<h1>Origen Barre</h1>
+
+<!-- LOGIN -->
+<div id="auth">
+  <h2>Iniciar sesión</h2>
+  <input id="user" placeholder="Usuario">
+  <input id="pass" type="password" placeholder="Contraseña">
+  <br>
+  <button onclick="login()">Entrar</button>
+  <button onclick="register()">Registrar</button>
+  <p id="msg"></p>
+</div>
+
+<!-- MENU -->
+<div id="menu" class="hidden">
+  <button onclick="openCalendar()">Reservar</button>
+  <button onclick="openMyBookings()">Mis reservas</button>
+  <button onclick="logout()">Cerrar sesión</button>
+</div>
+
+<!-- CALENDARIO -->
+<div id="calendar" class="hidden">
+  <h3 id="month"></h3>
+  <div id="daysGrid"></div>
+  <button class="secondary" onclick="goMenu()">Volver</button>
+</div>
+
+<!-- CLASES -->
+<div id="classes" class="hidden">
+  <h3 id="dayTitle"></h3>
+  <div id="classesList"></div>
+  <button class="secondary" onclick="openCalendar()">Volver</button>
+</div>
+
+<!-- CONFIRMADO -->
+<div id="confirmed" class="hidden">
+  <h3>✅ Reserva confirmada</h3>
+  <p id="confirmText"></p>
+  <button onclick="goMenu()">OK</button>
+</div>
+
+<!-- MIS RESERVAS -->
+<div id="myBookings" class="hidden">
+  <h3>Mis reservas</h3>
+  <div id="myBookingsList"></div>
+  <button class="secondary" onclick="goMenu()">Volver</button>
+</div>
+
+<script>
+const supabase = supabase.createClient(
+  "https://xqzrilutgceuveytmrqo.supabase.co",
+  "sb_publishable_WU0UrmAP6vlyXGuNyMjKcA_mzBP9I3d"
+);
+
+const HOURS=["6:00","7:00","8:00"];
+const MAX=20;
+const ALLOWED=[1,3,4]; // lun, mie, jue
+let USER=null;
+let current=new Date();
+
+/* ===== UTIL ===== */
+function hideAll(){
+  auth.classList.add("hidden");
+  menu.classList.add("hidden");
+  calendar.classList.add("hidden");
+  classes.classList.add("hidden");
+  confirmed.classList.add("hidden");
+  myBookings.classList.add("hidden");
+}
+function goMenu(){hideAll();menu.classList.remove("hidden")}
+
+/* ===== AUTH ===== */
+async function login(){
+  const u=user.value,p=pass.value;
+  const {data}=await supabase.from("users")
+    .select("*").eq("username",u).eq("password",p).single();
+  if(!data){msg.textContent="Datos incorrectos";return;}
+  USER=u;hideAll();goMenu();
+}
+async function register(){
+  await supabase.from("users").insert([{username:user.value,password:pass.value}]);
+  msg.textContent="Registrado. Inicia sesión.";
+}
+function logout(){USER=null;hideAll();auth.classList.remove("hidden")}
+
+/* ===== CALENDAR ===== */
+function openCalendar(){
+  hideAll();calendar.classList.remove("hidden");
+  renderCalendar();
+}
+function renderCalendar(){
+  daysGrid.innerHTML="";
+  month.textContent=current.toLocaleDateString("es",{month:"long",year:"numeric"});
+  const y=current.getFullYear(),m=current.getMonth();
+  const total=new Date(y,m+1,0).getDate();
+  for(let d=1;d<=total;d++){
+    const date=new Date(y,m,d);
+    const div=document.createElement("div");
+    div.className="day";div.textContent=d;
+    if(ALLOWED.includes(date.getDay())){
+      div.onclick=()=>openDay(date.toISOString().split("T")[0]);
+    }else div.classList.add("disabled");
+    daysGrid.appendChild(div);
+  }
+}
+
+/* ===== CLASES ===== */
+async function openDay(date){
+  hideAll();classes.classList.remove("hidden");
+  dayTitle.textContent=date;
+  classesList.innerHTML="";
+
+  for(const hour of HOURS){
+    const {data:taken}=await supabase.from("bookings")
+      .select("*").eq("class_date",date).eq("class_time",hour);
+
+    const div=document.createElement("div");
+    div.className="class";
+    div.innerHTML=`<strong>${hour}</strong>`;
+    const seats=document.createElement("div");
+    seats.className="seats";
+
+    for(let i=1;i<=MAX;i++){
+      if(taken.some(b=>b.seat===i)) continue;
+      const btn=document.createElement("button");
+      btn.textContent=i;
+      btn.onclick=()=>reserve(date,hour,i,btn);
+      seats.appendChild(btn);
+    }
+    div.appendChild(seats);
+    classesList.appendChild(div);
+  }
+}
+
+/* ===== RESERVAR ===== */
+async function reserve(date,hour,seat,btn){
+  const {data:exists}=await supabase.from("bookings")
+    .select("*")
+    .eq("user_name",USER)
+    .eq("class_date",date)
+    .eq("class_time",hour);
+
+  if(exists.length){alert("Solo un asiento por clase");return;}
+
+  await supabase.from("bookings")
+    .insert([{user_name:USER,class_date:date,class_time:hour,seat}]);
+
+  btn.remove(); // DESAPARECE
+  confirmText.innerHTML=`${date}<br>${hour}<br>Asiento ${seat}`;
+  hideAll();confirmed.classList.remove("hidden");
+}
+
+/* ===== MIS RESERVAS ===== */
+async function openMyBookings(){
+  hideAll();myBookings.classList.remove("hidden");
+  myBookingsList.innerHTML="";
+  const {data}=await supabase.from("bookings").select("*").eq("user_name",USER);
+
+  if(!data.length){myBookingsList.innerHTML="Sin reservas";return;}
+
+  data.forEach(b=>{
+    const d=document.createElement("div");
+    d.className="class";
+    d.innerHTML=`${b.class_date}<br>${b.class_time}<br>Asiento ${b.seat}`;
+    const c=document.createElement("button");
+    c.textContent="Cancelar";c.className="cancel";
+    c.onclick=async()=>{
+      await supabase.from("bookings").delete().eq("id",b.id);
+      openMyBookings();
+    };
+    d.appendChild(c);myBookingsList.appendChild(d);
+  });
+}
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
